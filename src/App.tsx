@@ -1,5 +1,24 @@
 import { useState, useCallback } from 'react';
 import type { Todo, FormData } from './Types';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import type { DragEndEvent } from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import {
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import './index.css';
 
 const App = () => {
@@ -7,11 +26,17 @@ const App = () => {
   const [formData, setFormData] = useState<FormData>({ text: '' });
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState<string>('');
-  const [draggedId, setDraggedId] = useState<number | null>(null);
 
-  const handleChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData({ text: e.target.value });
-  }, []);
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 8,
+      },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
 
   const handleSubmit = useCallback(
     (e: React.FormEvent<HTMLFormElement>) => {
@@ -45,10 +70,6 @@ const App = () => {
     setEditText(currentText);
   }, []);
 
-  const handleEditChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setEditText(e.target.value);
-  }, []);
-
   const handleEditSave = useCallback(() => {
     if (editingId === null || editText.trim() === '') return;
     setTodos((prevTodos) =>
@@ -65,108 +86,152 @@ const App = () => {
     setEditText('');
   }, []);
 
-  const handleDragStart = useCallback((e: React.DragEvent<HTMLLIElement>, id: number) => {
-    setDraggedId(id);
-    e.dataTransfer.effectAllowed = 'move';
-  }, []);
+  const handleDragEnd = useCallback((event: DragEndEvent) => {
+    const { active, over } = event;
 
-  const handleDragOver = useCallback((e: React.DragEvent<HTMLLIElement>) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-  }, []);
+    if (over && active.id !== over.id) {
+      setTodos((items) => {
+        const oldIndex = items.findIndex((item) => item.id === active.id);
+        const newIndex = items.findIndex((item) => item.id === over.id);
 
-  const handleDrop = useCallback((e: React.DragEvent<HTMLLIElement>, dropId: number) => {
-    e.preventDefault();
-    if (draggedId === null || draggedId === dropId) return;
-
-    setTodos((prevTodos) => {
-      const draggedTodo = prevTodos.find(todo => todo.id === draggedId);
-      if (!draggedTodo) return prevTodos;
-
-      const filteredTodos = prevTodos.filter(todo => todo.id !== draggedId);
-      const dropIndex = filteredTodos.findIndex(todo => todo.id === dropId);
-      
-      if (dropIndex === -1) return prevTodos;
-
-      const newTodos = [...filteredTodos];
-      newTodos.splice(dropIndex, 0, draggedTodo);
-      
-      return newTodos;
-    });
-
-    setDraggedId(null);
-  }, [draggedId]);
-
-  const handleDragEnd = useCallback(() => {
-    setDraggedId(null);
+        return arrayMove(items, oldIndex, newIndex);
+      });
+    }
   }, []);
 
   return (
     <div className="app-container">
       <h1 className="app-title">To-Do List</h1>
       <form onSubmit={handleSubmit} className="todo-form">
-        <input
-          type="text"
+        <textarea
           value={formData.text}
-          onChange={handleChange}
+          onChange={(e) => setFormData({ text: e.target.value })}
           placeholder="Add a new todo"
-          className="todo-input"
+          className="todo-textarea form-textarea"
+          rows={3}
         />
         <button type="submit" className="button primary-button">Add Todo</button>
       </form>
-      <ul className="todo-list">
-        {todos.map((todo) => (
-          <li 
-            key={todo.id} 
-            className={`todo-item ${draggedId === todo.id ? 'dragging' : ''}`}
-            draggable={true}
-            onDragStart={(e) => handleDragStart(e, todo.id)}
-            onDragOver={handleDragOver}
-            onDrop={(e) => handleDrop(e, todo.id)}
-            onDragEnd={handleDragEnd}
-          >
-            <input
-              type="checkbox"
-              checked={todo.completed}
-              onChange={() => handleToggle(todo.id)}
-              className="todo-checkbox"
-            />
-            {editingId === todo.id ? (
-              <>
-                <input
-                  type="text"
-                  value={editText}
-                  onChange={handleEditChange}
-                  className="todo-input edit-input"
-                />
-                <button onClick={handleEditSave} className="button primary-button">Save</button>
-                <button onClick={handleEditCancel} className="button secondary-button">Cancel</button>
-              </>
-            ) : (
-              <>
-                <span className={`todo-text ${todo.completed ? 'completed' : ''}`}>
-                  {todo.text}
-                </span>
-                {!todo.completed && (
-                  <button
-                    onClick={() => handleEditStart(todo.id, todo.text)}
-                    className="button secondary-button"
-                  >
-                    Edit
-                  </button>
-                )}
-                <button
-                  onClick={() => handleDelete(todo.id)}
-                  className="button delete-button"
-                >
-                  Delete
-                </button>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+      
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragEnd={handleDragEnd}
+      >
+        <SortableContext items={todos} strategy={verticalListSortingStrategy}>
+          <ul className="todo-list">
+            {todos.map((todo) => (
+              <SortableTodoItem
+                key={todo.id}
+                todo={todo}
+                editingId={editingId}
+                editText={editText}
+                onToggle={handleToggle}
+                onDelete={handleDelete}
+                onEditStart={handleEditStart}
+                onEditSave={handleEditSave}
+                onEditCancel={handleEditCancel}
+                setEditText={setEditText}
+              />
+            ))}
+          </ul>
+        </SortableContext>
+      </DndContext>
     </div>
+  );
+};
+
+// Separate component for sortable todo items
+const SortableTodoItem = ({
+  todo,
+  editingId,
+  editText,
+  onToggle,
+  onDelete,
+  onEditStart,
+  onEditSave,
+  onEditCancel,
+  setEditText,
+}: {
+  todo: Todo;
+  editingId: number | null;
+  editText: string;
+  onToggle: (id: number) => void;
+  onDelete: (id: number) => void;
+  onEditStart: (id: number, text: string) => void;
+  onEditSave: () => void;
+  onEditCancel: () => void;
+  setEditText: (text: string) => void;
+}) => {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: todo.id });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={style}
+      className={`todo-item ${isDragging ? 'dragging' : ''}`}
+      {...attributes}
+      {...listeners}
+    >
+      <div className="todo-content">
+        {editingId === todo.id ? (
+          <textarea
+            value={editText}
+            onChange={(e) => setEditText(e.target.value)}
+            className="todo-textarea edit-textarea"
+            rows={4}
+          />
+        ) : (
+          <div className={`todo-text ${todo.completed ? 'completed' : ''}`}>
+            {todo.text}
+          </div>
+        )}
+      </div>
+      <div className="todo-actions">
+        <input
+          type="checkbox"
+          checked={todo.completed}
+          onChange={() => onToggle(todo.id)}
+          className="todo-checkbox"
+          aria-label="Toggle complete"
+        />
+        {editingId === todo.id ? (
+          <>
+            <button onClick={onEditSave} className="button primary-button">Save</button>
+            <button onClick={onEditCancel} className="button secondary-button">Cancel</button>
+          </>
+        ) : (
+          <>
+            {!todo.completed && (
+              <button
+                onClick={() => onEditStart(todo.id, todo.text)}
+                className="button secondary-button"
+              >
+                Edit
+              </button>
+            )}
+            <button
+              onClick={() => onDelete(todo.id)}
+              className="button delete-button"
+            >
+              Delete
+            </button>
+          </>
+        )}
+      </div>
+    </li>
   );
 };
 
